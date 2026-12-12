@@ -1,0 +1,13 @@
+# local overrides with real addresses
+extension/config.local.js
+
+# chrome writes this into unpacked installs
+extension/_metadata/
+
+# runtime junk
+server/node_modules/
+server/data/
+server/.env
+dist/
+*.log
+.DS_Store

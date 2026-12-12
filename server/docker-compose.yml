@@ -1,0 +1,18 @@
+services:
+  imgsrv:
+    build: .
+    image: olcavif:latest
+    container_name: olcavif
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8807}:8807"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "1"
