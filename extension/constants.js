@@ -25,6 +25,9 @@ export const MAX_DATA_BYTES = 8 * 1024 * 1024;
 export const CONCURRENCY = 6;
 export const BASE64_CHUNK = 0x8000;
 
+// one retry after a short wait, transient origin errors happen
+export const RETRY_DELAY_MS = 4000;
+
 // the single dynamic blocking rule
 export const RULE_ID = 9999;
 export const BLOCK_RULE = {

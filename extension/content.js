@@ -3,7 +3,8 @@
   if (window.__olcavif) return;
   window.__olcavif = true;
 
-  const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7=';
+  // canonical 1x1 transparent GIF (watch the base64, a stray pad breaks the URL)
+  const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
   // constants (content scripts cannot import modules, keep this file self-contained)
   const MSG_CHECK = 'check';
   const MSG_NEED = 'need';
