@@ -51,6 +51,9 @@ curl http://localhost:8807/health
 Load the extension: `chrome://extensions`, Developer mode, Load unpacked,
 pick `extension/`. Syntax check any file with `node --check file.js`.
 
+For a guided, step-by-step deployment (asking the user what they have, then
+server, then extension), hand `SKILL.md` to the agent or follow it yourself.
+
 ## Extensions-platform landmines (all of these bit us once)
 
 - No top-level await in the service worker: registration fails with status 3.

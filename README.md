@@ -8,6 +8,10 @@ server compresses everything heavier than 30 KB into AVIF and hands back a
 picture that is often 5 to 25 times smaller. Small images are redirected to the
 origin untouched, nobody compresses a favicon.
 
+<p align="center">
+  <img src="docs/screenshots/settings.png" width="440" alt="olcAVIF settings: status, server, exclusions, saved traffic">
+</p>
+
 **Russian | [English](#english)**
 
 - [Что это такое](#что-это-такое)
@@ -100,6 +104,7 @@ server/             Node + sharp, wired in index.js
   Dockerfile
   docker-compose.yml
   .env.example
+SKILL.md            guided deploy walkthrough for AI agents
 ```
 
 Components communicate through two small contracts: the message API
@@ -301,6 +306,7 @@ server/             Node + sharp, сборка в index.js
   Dockerfile
   docker-compose.yml
   .env.example
+SKILL.md            пошаговый сценарий деплоя для ИИ-агента
 ```
 
 ## Быстрый старт: сервер
