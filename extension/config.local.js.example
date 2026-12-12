@@ -1,6 +1,6 @@
 // Local override for the olcAVIF extension. This file is gitignored and never ships.
 // Copy it as config.local.js next to background.js if you do not want to use the
 // options page. Otherwise set the server address in the extension options.
-self.OLCAVIF_LOCAL = {
+export const LOCAL = {
   serverUrl: 'http://YOUR-SERVER:8807',
 };

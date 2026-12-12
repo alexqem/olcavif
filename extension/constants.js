@@ -1,0 +1,39 @@
+// olcAVIF shared constants. One place to change, nothing hardcoded elsewhere.
+export const DEFAULT_SERVER = 'http://127.0.0.1:8807';
+
+export const STORAGE_KEYS = {
+  ENABLED: 'enabled',
+  SERVER_URL: 'serverUrl',
+  STATS: 'olcstats',
+};
+
+export const MSG = {
+  CHECK: 'check',
+  NEED: 'need',
+  STATS: 'stats',
+  RESET: 'resetStats',
+};
+
+// image cache in the service worker
+export const CACHE_NAME = 'olcavif-v1';
+export const CACHE_TTL_MS = 7 * 24 * 3600 * 1000;
+
+// refuse to build data: URLs bigger than this
+export const MAX_DATA_BYTES = 8 * 1024 * 1024;
+
+// parallel server fetches
+export const CONCURRENCY = 6;
+export const BASE64_CHUNK = 0x8000;
+
+// the single dynamic blocking rule
+export const RULE_ID = 9999;
+export const BLOCK_RULE = {
+  id: RULE_ID,
+  priority: 1,
+  action: { type: 'block' },
+  condition: {
+    urlFilter: '^https?://',
+    resourceTypes: ['image'],
+    excludedInitiatorDomains: ['chromewebstore.google.com', 'chrome.google.com'],
+  },
+};

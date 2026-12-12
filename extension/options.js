@@ -1,3 +1,5 @@
+import { STORAGE_KEYS, MSG } from './constants.js';
+
 function fmt(n) {
   if (n < 1024) return n + ' B';
   if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
@@ -12,7 +14,7 @@ function row(name, d) {
 }
 
 async function loadStats() {
-  const r = await chrome.runtime.sendMessage({ type: 'stats' });
+  const r = await chrome.runtime.sendMessage({ type: MSG.STATS });
   const tbl = document.getElementById('tbl');
   tbl.innerHTML = '<tr><th>Period</th><th class="num">Images</th><th class="num">Original</th>' +
     '<th class="num">Loaded</th><th class="num">Saved</th></tr>' +
@@ -20,21 +22,21 @@ async function loadStats() {
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
-  const v = await chrome.storage.local.get({ serverUrl: '' });
-  if (v.serverUrl) document.getElementById('url').value = v.serverUrl;
+  const v = await chrome.storage.local.get({ [STORAGE_KEYS.SERVER_URL]: '' });
+  if (v[STORAGE_KEYS.SERVER_URL]) document.getElementById('url').value = v[STORAGE_KEYS.SERVER_URL];
   loadStats();
 });
 
 document.getElementById('save').addEventListener('click', async () => {
   let u = document.getElementById('url').value.trim();
   if (u && !/^https?:\/\//.test(u)) u = 'http://' + u;
-  await chrome.storage.local.set({ serverUrl: u.replace(/\/+$/, '') });
+  await chrome.storage.local.set({ [STORAGE_KEYS.SERVER_URL]: u.replace(/\/+$/, '') });
   const el = document.getElementById('saved');
   el.textContent = 'saved ✓';
   setTimeout(() => { el.textContent = ''; }, 2000);
 });
 
 document.getElementById('reset').addEventListener('click', async () => {
-  await chrome.runtime.sendMessage({ type: 'resetStats' });
+  await chrome.runtime.sendMessage({ type: MSG.RESET });
   loadStats();
 });

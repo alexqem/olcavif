@@ -4,12 +4,16 @@
   window.__olcavif = true;
 
   const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7=';
+  // constants (content scripts cannot import modules, keep this file self-contained)
+  const MSG_CHECK = 'check';
+  const MSG_NEED = 'need';
+  const SCAN_DEBOUNCE_MS = 250;
   let proxyHost = null; // set from the background script
   let enabled = null; // unknown until answered
   let seq = 0;
   const pending = new Map(); // url -> {els:[...], ref}
 
-  chrome.runtime.sendMessage({ type: 'check' }).then(r => {
+  chrome.runtime.sendMessage({ type: MSG_CHECK }).then(r => {
     enabled = !!(r && r.enabled);
     proxyHost = r && r.proxyHost;
     if (enabled) scan();
@@ -80,7 +84,7 @@
     if (!fresh.length) return;
     const jobs = fresh.map(u => ({ id: u, url: u, ref: location.href }));
     try {
-      const results = await chrome.runtime.sendMessage({ type: 'need', jobs });
+      const results = await chrome.runtime.sendMessage({ type: MSG_NEED, jobs });
       if (!results) return;
       for (const [url, res] of Object.entries(results)) {
         const p = pending.get(url);
@@ -116,7 +120,7 @@
   mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
 
   let tmr = null;
-  function schedule() { clearTimeout(tmr); tmr = setTimeout(scan, 250); }
+  function schedule() { clearTimeout(tmr); tmr = setTimeout(scan, SCAN_DEBOUNCE_MS); }
 
   document.addEventListener('DOMContentLoaded', () => enabled && schedule());
   window.addEventListener('load', () => enabled && schedule());

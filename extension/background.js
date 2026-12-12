@@ -1,41 +1,38 @@
-// olcAVIF background service worker
-// Click on the (pinned) toolbar icon toggles ON/OFF.
-// The extension itself counts saved bytes (per day / 7d / 30d / total) in chrome.storage.
+// olcAVIF background service worker (ES module).
+// Toolbar icon click toggles ON/OFF. The extension counts saved bytes itself.
+import {
+  DEFAULT_SERVER, STORAGE_KEYS, MSG, CACHE_NAME, CACHE_TTL_MS,
+  MAX_DATA_BYTES, CONCURRENCY, BASE64_CHUNK, BLOCK_RULE,
+} from './constants.js';
+import { createStats } from './stats.js';
+
+// optional local override of the server address, gitignored file
 let LOCAL = {};
-try { importScripts('config.local.js'); LOCAL = self.OLCAVIF_LOCAL || {}; } catch (e) {}
-
-const DEFAULT_SERVER = 'http://127.0.0.1:8807';
-const MAX_DATA_BYTES = 8 * 1024 * 1024;
-const CONCURRENCY = 6;
-const CACHE_TTL = 7 * 24 * 3600 * 1000;
-
-const BLOCK_RULE = {
-  id: 9999,
-  priority: 1,
-  action: { type: 'block' },
-  condition: {
-    urlFilter: '^https?://',
-    resourceTypes: ['image'],
-    excludedInitiatorDomains: ['chromewebstore.google.com', 'chrome.google.com'],
-  },
-};
+try { LOCAL = (await import('./config.local.js')).LOCAL || {}; } catch {}
 
 let enabled = true;
 let serverUrl = LOCAL.serverUrl || DEFAULT_SERVER;
+const stats = createStats();
 
-chrome.storage.local.get({ enabled: true, serverUrl: '' }).then(v => {
-  enabled = v.enabled;
-  if (v.serverUrl) serverUrl = v.serverUrl;
+chrome.storage.local.get({
+  [STORAGE_KEYS.ENABLED]: true,
+  [STORAGE_KEYS.SERVER_URL]: '',
+}).then(v => {
+  enabled = v[STORAGE_KEYS.ENABLED];
+  if (v[STORAGE_KEYS.SERVER_URL]) serverUrl = v[STORAGE_KEYS.SERVER_URL];
   updateBadge();
 });
+
 chrome.storage.onChanged.addListener(chg => {
-  if (chg.serverUrl) serverUrl = chg.serverUrl.newValue || DEFAULT_SERVER;
+  if (chg[STORAGE_KEYS.SERVER_URL]) {
+    serverUrl = chg[STORAGE_KEYS.SERVER_URL].newValue || DEFAULT_SERVER;
+  }
 });
 
 // ---- toolbar click = toggle ----
 chrome.action.onClicked.addListener(async () => {
   enabled = !enabled;
-  await chrome.storage.local.set({ enabled });
+  await chrome.storage.local.set({ [STORAGE_KEYS.ENABLED]: enabled });
   await applyRules(enabled);
   updateBadge();
 });
@@ -54,53 +51,30 @@ async function applyRules(on) {
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
-  const v = await chrome.storage.local.get({ enabled: true, serverUrl: '', olcstats: {} });
-  enabled = v.enabled;
-  if (v.serverUrl) serverUrl = v.serverUrl;
+  const v = await chrome.storage.local.get({
+    [STORAGE_KEYS.ENABLED]: true,
+    [STORAGE_KEYS.SERVER_URL]: '',
+  });
+  enabled = v[STORAGE_KEYS.ENABLED];
+  if (v[STORAGE_KEYS.SERVER_URL]) serverUrl = v[STORAGE_KEYS.SERVER_URL];
+  await stats.load();
   updateBadge();
   await applyRules(enabled);
-  stats.days = v.olcstats.days || {};
-  if (!v.serverUrl && !LOCAL.serverUrl) chrome.runtime.openOptionsPage();
+  if (!v[STORAGE_KEYS.SERVER_URL] && !LOCAL.serverUrl) chrome.runtime.openOptionsPage();
 });
 
-// ---- extension-level stats (survive SW restarts via chrome.storage) ----
-const stats = { days: {} }; // 'YYYY-MM-DD' -> {requests, orig, sent, saved}
-chrome.storage.local.get({ olcstats: {} }).then(v => { stats.days = v.olcstats.days || {}; });
-
-let statsTimer = null;
-function dayKey(d = new Date()) { return d.toISOString().slice(0, 10); }
-function bumpStats(orig, sent) {
-  const d = stats.days[dayKey()] || (stats.days[dayKey()] = { requests: 0, orig: 0, sent: 0, saved: 0 });
-  d.requests++; d.orig += orig; d.sent += sent; d.saved += Math.max(0, orig - sent);
-  clearTimeout(statsTimer);
-  statsTimer = setTimeout(flushStats, 5000);
-}
-function flushStats() {
-  chrome.storage.local.set({ olcstats: { days: stats.days, updated: Date.now() } });
-}
-function sumDays(n) {
-  const out = { requests: 0, orig: 0, sent: 0, saved: 0 };
-  const from = dayKey(new Date(Date.now() - (n - 1) * 86400000));
-  for (const [k, v] of Object.entries(stats.days)) {
-    if (k >= from) {
-      out.requests += v.requests; out.orig += v.orig;
-      out.sent += v.sent; out.saved += v.saved;
-    }
-  }
-  return out;
-}
-
-// ---- image cache + fetch ----
-const cache = caches.open('olcavif-v1');
+// ---- image cache ----
+const cache = caches.open(CACHE_NAME);
 
 async function cacheGet(url) {
   const c = await cache;
   const r = await c.match(url);
   if (!r) return null;
   const { t, d } = await r.json();
-  if (Date.now() - t > CACHE_TTL) { c.delete(url); return null; }
+  if (Date.now() - t > CACHE_TTL_MS) { c.delete(url); return null; }
   return d;
 }
+
 async function cachePut(url, dataUrl) {
   const c = await cache;
   await c.put(url, new Response(JSON.stringify({ t: Date.now(), d: dataUrl })));
@@ -108,10 +82,9 @@ async function cachePut(url, dataUrl) {
 
 function toBase64(buf) {
   const bytes = new Uint8Array(buf);
-  const chunk = 0x8000;
   let bin = '';
-  for (let i = 0; i < bytes.length; i += chunk) {
-    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  for (let i = 0; i < bytes.length; i += BASE64_CHUNK) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + BASE64_CHUNK));
   }
   return btoa(bin);
 }
@@ -130,13 +103,14 @@ async function fetchOne(url, referer) {
     const buf = await res.arrayBuffer();
     if (buf.byteLength > MAX_DATA_BYTES) return { ok: false };
 
+    // server reports the original size, stats count the saving
     const orig = parseInt(res.headers.get('x-olc-orig-bytes') || '0', 10);
-    bumpStats(orig || buf.byteLength, buf.byteLength); // server-compressed vs as-loaded
+    stats.bump(orig || buf.byteLength, buf.byteLength);
 
     const dataUrl = `data:${ct};base64,${toBase64(buf)}`;
     if (ct === 'image/avif') await cachePut(url, dataUrl);
     return { ok: true, dataUrl };
-  } catch (e) {
+  } catch {
     return { ok: false };
   }
 }
@@ -155,29 +129,23 @@ async function processJobs(jobs) {
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg.type === 'check') {
+  if (msg.type === MSG.CHECK) {
     let host = DEFAULT_SERVER;
     try { host = new URL(serverUrl).host; } catch {}
     sendResponse({ enabled, proxyHost: host });
     return false;
   }
-  if (msg.type === 'need') {
+  if (msg.type === MSG.NEED) {
     processJobs(msg.jobs).then(sendResponse);
     return true;
   }
-  if (msg.type === 'stats') {
-    flushStats();
-    sendResponse({
-      today: stats.days[dayKey()] || { requests: 0, orig: 0, sent: 0, saved: 0 },
-      last7: sumDays(7),
-      last30: sumDays(30),
-      total: sumDays(99999),
-    });
+  if (msg.type === MSG.STATS) {
+    stats.flush();
+    sendResponse(stats.snapshot());
     return false;
   }
-  if (msg.type === 'resetStats') {
-    stats.days = {};
-    flushStats();
+  if (msg.type === MSG.RESET) {
+    stats.reset();
     sendResponse({ ok: true });
     return false;
   }

@@ -74,19 +74,30 @@ into a single still frame, which is either a bug or a feature depending on the G
 ## Repository layout
 
 ```
-extension/          Chrome MV3 extension (load unpacked)
+extension/          Chrome MV3 extension (load unpacked, ES modules)
   manifest.json
-  background.js     service worker: blocking rule, fetching, stats
+  constants.js      shared constants: storage keys, messages, rule, limits
+  background.js     service worker: blocking rule, fetching, cache
+  stats.js          savings counters component (chrome.storage backed)
   content.js        DOM surgery: img, video poster, CSS backgrounds
   options.html/js   settings page with the savings table
   config.local.js.example
                     optional local override of the server address (gitignored)
-server/             Node + sharp, single file
-  index.js          proxy: fetch, AVIF, LRU cache, /stats endpoint
+server/             Node + sharp, wired in index.js
+  constants.js      env config in one place
+  cache.js          LRU cache component
+  stats.js          savings counters component (/data/stats.json)
+  index.js          proxy: fetch, AVIF, /stats endpoint
   Dockerfile
   docker-compose.yml
   .env.example
 ```
+
+Components communicate through two small contracts: the message API
+(`check`, `need`, `stats`, `resetStats`) and the HTTP API (`/img`, `/stats`,
+`/health`). No shared state beyond that. Traits in the classic sense do not
+exist in JS, so the components are plain factories: `createStats(storage)`,
+`LruCache`, and friends.
 
 ## Quick start: server
 
@@ -238,16 +249,27 @@ service worker спрашивает ваш сервер: /img?u=<оригина�
 
 ## Структура репозитория
 
+Компоненты общаются через два маленьких контракта: message API
+(`check`, `need`, `stats`, `resetStats`) и HTTP API (`/img`, `/stats`,
+`/health`). Общего состояния больше нет. Классических трейтов в JS не бывает,
+поэтому компоненты это простые фабрики: `createStats(storage)`, `LruCache`
+и товарищи.
+
 ```
-extension/          расширение Chrome MV3 (load unpacked)
+extension/          расширение Chrome MV3 (load unpacked, ES-модули)
   manifest.json
-  background.js     service worker: блокирующее правило, загрузка, статистика
+  constants.js      общие константы: ключи хранилища, сообщения, правило, лимиты
+  background.js     service worker: блокирующее правило, загрузка, кеш
+  stats.js          компонент счётчиков экономии (chrome.storage)
   content.js        DOM-хирургия: img, video poster, CSS-фоны
   options.html/js   страница настроек с таблицей экономии
   config.local.js.example
                     опциональный локальный адрес сервера (в gitignore)
-server/             Node + sharp, один файл
-  index.js          прокси: fetch, AVIF, LRU-кеш, эндпоинт /stats
+server/             Node + sharp, сборка в index.js
+  constants.js      конфиг из env в одном месте
+  cache.js          компонент LRU-кеша
+  stats.js          компонент счётчиков экономии (/data/stats.json)
+  index.js          прокси: fetch, AVIF, эндпоинт /stats
   Dockerfile
   docker-compose.yml
   .env.example

@@ -8,26 +8,36 @@ olcAVIF: a Chrome MV3 extension plus a small Node server. Together they save
 bandwidth by blocking page image requests, recompressing them to AVIF on the
 user's own server, and stitching the results back into the DOM as data URLs.
 
-- `extension/` : the Chrome extension
-  - `background.js` : service worker. Owns the declarativeNetRequest block rule
-    (dynamic rule id 9999), fetches images from the server, keeps the Cache API
-    cache (`olcavif-v1`), counts saved bytes per day in `chrome.storage.local`
-    under key `olcstats`, answers messages `check`, `need`, `stats`, `resetStats`.
-  - `content.js` : runs at document_start in all frames. Collects `img`,
+- `extension/` : the Chrome extension (ES modules)
+  - `constants.js` : the one place for storage keys, message names, the block
+    rule, cache limits. Nothing is hardcoded elsewhere.
+  - `background.js` : service worker. Owns the dynamic block rule (id from
+    `RULE_ID`), fetches images from the server, keeps the Cache API cache
+    (`CACHE_NAME`), wires stats, answers messages `check`, `need`, `stats`,
+    `resetStats` (names live in `MSG`).
+  - `stats.js` : `createStats(storage)` factory, per-day counters persisted
+    under `STORAGE_KEYS.STATS` in `chrome.storage.local`.
+  - `content.js` : runs at document_start in all frames. Self-contained on
+    purpose (content scripts cannot import modules). Collects `img`,
     `video[poster]` and CSS background-image URLs, asks the worker, swaps in
     data URLs. Never retry a failed image, the request is blocked and a retry
     would loop; it leaves a 1px placeholder instead.
   - `options.html/js` : server address setting plus the savings table
     (today / 7 days / 30 days / all time), reset button.
-  - `config.local.js` : optional local override of the server address.
-    Gitignored on purpose, it may contain a real server address.
-- `server/` : single-file Node http server using `sharp`.
-  - `GET /img?u=<url>&r=<referer>` : returns AVIF, or a 302 when the original
-    is smaller than `THRESHOLD_KB`. Response header `x-olc-orig-bytes` carries
-    the original size, the extension uses it for its stats.
-  - `GET /stats` : JSON, today / last7 / last30 / total, backed by
-    `/data/stats.json` (docker volume, flushed every 15s and on SIGTERM).
-  - `GET /health` : returns `ok`.
+  - `config.local.js` : optional local override of the server address
+    (`export const LOCAL = { serverUrl }`). Gitignored on purpose, it may
+    contain a real server address. The worker imports it dynamically, the file
+    may be absent.
+- `server/` : Node http server using `sharp`, assembled in `index.js`.
+  - `constants.js` : env config in one place.
+  - `cache.js` : `LruCache` class with byte accounting.
+  - `stats.js` : `createStats({dataDir, flushMs, keepDays})`, persisted in
+    `DATA_DIR/stats.json` (docker volume, flushed every 15s and on SIGTERM).
+  - `index.js` : handlers. `GET /img?u=<url>&r=<referer>` returns AVIF, or a
+    302 when the original is smaller than `THRESHOLD`. Header
+    `x-olc-orig-bytes` carries the original size, the extension uses it for
+    stats. `GET /stats` : JSON, today / last7 / last30 / total.
+    `GET /health` : `ok`.
   - Logs go to stdout only, Docker json-file caps at 1 MB in compose.
     Stats live in `/data` and must survive restarts and rotation.
 
@@ -56,5 +66,7 @@ pick `extension/`. Syntax check any file with `bun build file.js --outdir /tmp`.
 - Never add phone-home, analytics or external endpoints. The extension talks
   only to the configured server.
 - Keep both README languages in sync; the switcher at the top is sacred.
+- New knobs go to `constants.js` (extension) or `server/constants.js`, not to
+  magic numbers scattered around.
 - Block rule and message protocol are relied upon by both halves; change them
   together or not at all.
