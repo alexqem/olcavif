@@ -78,14 +78,16 @@ async function cacheGet(url) {
   const c = await cache;
   const r = await c.match(url);
   if (!r) return null;
-  const { t, d } = await r.json();
-  if (Date.now() - t > CACHE_TTL_MS) { c.delete(url); return null; }
-  return d;
+  const j = await r.json();
+  if (Date.now() - j.t > CACHE_TTL_MS) { c.delete(url); return null; }
+  return j; // {t, d: dataUrl, o: origBytes, s: sentBytes}
 }
 
-async function cachePut(url, dataUrl) {
+async function cachePut(url, dataUrl, origBytes, sentBytes) {
   const c = await cache;
-  await c.put(url, new Response(JSON.stringify({ t: Date.now(), d: dataUrl })));
+  await c.put(url, new Response(JSON.stringify({
+    t: Date.now(), d: dataUrl, o: origBytes, s: sentBytes,
+  })));
 }
 
 function toBase64(buf) {
@@ -101,7 +103,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function fetchOne(url, referer) {
   const cached = await cacheGet(url);
-  if (cached) return { ok: true, dataUrl: cached };
+  if (cached) {
+    // served from cache: no bytes moved now, but count it, the user browsed for free
+    if (cached.o) stats.bump(cached.o, cached.s ?? cached.d.length);
+    return { ok: true, dataUrl: cached.d };
+  }
 
   const attempts = 2; // one retry: transient origin errors happen, dead links cost 4s
   for (let i = 1; i <= attempts; i++) {
@@ -120,7 +126,7 @@ async function fetchOne(url, referer) {
       stats.bump(orig || buf.byteLength, buf.byteLength);
 
       const dataUrl = `data:${ct};base64,${toBase64(buf)}`;
-      if (ct === 'image/avif') await cachePut(url, dataUrl);
+      if (ct === 'image/avif') await cachePut(url, dataUrl, orig || buf.byteLength, buf.byteLength);
       return { ok: true, dataUrl };
     } catch {
       if (i < attempts) await sleep(RETRY_DELAY_MS); // transient origin errors happen
