@@ -13,11 +13,18 @@ export const MSG = {
   NEED: 'need',
   STATS: 'stats',
   RESET: 'resetStats',
+  TOGGLE: 'toggle',
+  PING: 'ping',
 };
 
 // image cache in the service worker
 export const CACHE_NAME = 'olcavif-v1';
-export const CACHE_TTL_MS = 7 * 24 * 3600 * 1000;
+// compressed images are cached in the worker for this long
+export const CACHE_TTL_MS = 30 * 60 * 1000;
+
+// when the server cannot compress an image (auth-bound, expired link), fetch
+// the original from here instead: the page stays whole, saving is just zero
+export const FALLBACK_ORIGINAL = true;
 
 // refuse to build data: URLs bigger than this
 export const MAX_DATA_BYTES = 8 * 1024 * 1024;

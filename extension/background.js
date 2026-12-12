@@ -3,12 +3,13 @@
 import {
   DEFAULT_SERVER, STORAGE_KEYS, MSG, CACHE_NAME, CACHE_TTL_MS,
   MAX_DATA_BYTES, CONCURRENCY, BASE64_CHUNK, BLOCK_RULE, RETRY_DELAY_MS,
+  FALLBACK_ORIGINAL,
 } from './constants.js';
 import { createStats } from './stats.js';
 
-// optional local override of the server address, gitignored file
-// top-level await is not allowed in service workers, so init runs in an IIFE
-let LOCAL = {};
+// optional local override of the server address: a plain-text gitignored file,
+// fetched as text once and stored (dynamic import() does not work in SWs).
+// Top-level await is not allowed in service workers, so init runs in an IIFE.
 let enabled = true;
 let serverUrl = DEFAULT_SERVER;
 let userExclude = []; // domains the user never wants touched
@@ -19,16 +20,26 @@ const stats = createStats();
 // server address and stats are loaded (this race used to send images to
 // the default 127.0.0.1 right after a reload).
 const ready = (async () => {
-  try { LOCAL = (await import('./config.local.js')).LOCAL || {}; } catch {}
-  if (LOCAL.serverUrl) serverUrl = LOCAL.serverUrl;
-
   const v = await chrome.storage.local.get({
     [STORAGE_KEYS.ENABLED]: true,
     [STORAGE_KEYS.SERVER_URL]: '',
     [STORAGE_KEYS.EXCLUDE]: [],
   });
   enabled = v[STORAGE_KEYS.ENABLED];
-  if (v[STORAGE_KEYS.SERVER_URL]) serverUrl = v[STORAGE_KEYS.SERVER_URL];
+  if (v[STORAGE_KEYS.SERVER_URL]) {
+    serverUrl = v[STORAGE_KEYS.SERVER_URL];
+  } else {
+    try {
+      const res = await fetch(chrome.runtime.getURL('config.local.js'));
+      if (res.ok) {
+        const m = (await res.text()).match(/https?:\/\/[^'"`\s]+/);
+        if (m) {
+          serverUrl = m[0];
+          await chrome.storage.local.set({ [STORAGE_KEYS.SERVER_URL]: serverUrl });
+        }
+      }
+    } catch {}
+  }
   userExclude = v[STORAGE_KEYS.EXCLUDE] || [];
   await stats.load();
   updateBadge();
@@ -45,13 +56,7 @@ chrome.storage.onChanged.addListener(chg => {
   }
 });
 
-// ---- toolbar click = toggle ----
-chrome.action.onClicked.addListener(async () => {
-  enabled = !enabled;
-  await chrome.storage.local.set({ [STORAGE_KEYS.ENABLED]: enabled });
-  await applyRules(enabled);
-  updateBadge();
-});
+// toolbar icon opens the popup (see popup.html); the popup owns the toggle
 
 function updateBadge() {
   chrome.action.setBadgeText({ text: enabled ? 'ON' : 'OFF' });
@@ -78,18 +83,11 @@ async function applyRules(on) {
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
-  const v = await chrome.storage.local.get({
-    [STORAGE_KEYS.ENABLED]: true,
-    [STORAGE_KEYS.SERVER_URL]: '',
-    [STORAGE_KEYS.EXCLUDE]: [],
-  });
-  enabled = v[STORAGE_KEYS.ENABLED];
-  if (v[STORAGE_KEYS.SERVER_URL]) serverUrl = v[STORAGE_KEYS.SERVER_URL];
-  userExclude = v[STORAGE_KEYS.EXCLUDE] || [];
-  await stats.load();
+  await ready; // init resolves serverUrl, stats and exclude list
   updateBadge();
   await applyRules(enabled);
-  if (!v[STORAGE_KEYS.SERVER_URL] && !LOCAL.serverUrl) chrome.runtime.openOptionsPage();
+  const v = await chrome.storage.local.get({ [STORAGE_KEYS.SERVER_URL]: '' });
+  if (!v[STORAGE_KEYS.SERVER_URL]) chrome.runtime.openOptionsPage();
 });
 
 // ---- image cache ----
@@ -121,6 +119,19 @@ function toBase64(buf) {
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function fetchOriginalDirect(url) {
+  // last resort: load the original from here, with the user's cookies
+  const res = await fetch(url, { credentials: 'include', redirect: 'follow' });
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (!res.ok || !ct.startsWith('image/')) return { ok: false };
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength > MAX_DATA_BYTES) return { ok: false };
+  stats.bump(buf.byteLength, buf.byteLength); // a request, zero saving
+  const dataUrl = `data:${ct};base64,${toBase64(buf)}`;
+  await cachePut(url, dataUrl, buf.byteLength, buf.byteLength);
+  return { ok: true, dataUrl };
+}
 
 async function fetchOne(url, referer) {
   const cached = await cacheGet(url);
@@ -155,6 +166,9 @@ async function fetchOne(url, referer) {
       if (i < attempts) await sleep(RETRY_DELAY_MS); // transient origin errors happen
     }
   }
+  if (FALLBACK_ORIGINAL) {
+    try { return await fetchOriginalDirect(url); } catch {}
+  }
   return { ok: false };
 }
 
@@ -174,7 +188,20 @@ async function processJobs(jobs) {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     await ready; // never answer before init finished
-    if (msg.type === MSG.CHECK) {
+    if (msg.type === MSG.TOGGLE) {
+      enabled = !enabled;
+      await chrome.storage.local.set({ [STORAGE_KEYS.ENABLED]: enabled });
+      await applyRules(enabled);
+      updateBadge();
+      sendResponse({ enabled });
+    } else if (msg.type === MSG.PING) {
+      try {
+        const r = await fetch(`${serverUrl}/health`);
+        sendResponse({ ok: r.ok, server: serverUrl });
+      } catch {
+        sendResponse({ ok: false, server: serverUrl });
+      }
+    } else if (msg.type === MSG.CHECK) {
       let host = DEFAULT_SERVER;
       try { host = new URL(serverUrl).host; } catch {}
       sendResponse({ enabled, proxyHost: host, excluded: userExclude });

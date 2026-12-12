@@ -17,8 +17,12 @@
 </style>
 </head>
 <body>
-  <h1>olcAVIF settings</h1>
+  <h1>olcAVIF settings <span class="muted" id="ver"></span></h1>
 
+  <h2>Status</h2>
+  <div>State: <b id="state">...</b>, server: <b id="srv">...</b>, connectivity: <b id="ping">...</b></div>
+  <p class="muted">The popup (toolbar icon) toggles ON/OFF. ON means image requests are
+  blocked, fetched through the server, compressed to AVIF and put back as data URLs.</p>
   <h2>Server</h2>
   <label for="url">Compression server address</label>
   <input type="text" id="url" placeholder="http://your-server:8807">

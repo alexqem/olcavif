@@ -42,11 +42,16 @@ origin untouched, nobody compresses a favicon.
 
 - Blocks outgoing image requests before they eat your traffic.
 - Fetches each image through your own server, which converts it to AVIF
-  (max 1280px, quality 40 by default).
+  (max 1280px, quality 40 by default). Animated GIFs stay animated: the server
+  falls back to animated WebP when the AVIF encoder refuses a sequence.
 - Puts the compressed image back into the page as a data URL.
 - Skips images smaller than 30 KB, the server sends those as a redirect.
+- If the server cannot fetch an image (login-bound, expired link), the
+  extension loads the original itself, so pages never look broken.
 - Counts saved bytes right inside the extension: today, 7 days, 30 days, all time.
-- One click on the pinned toolbar icon toggles ON and OFF, with a badge.
+- Toolbar popup: a big ON/OFF button and today's savings.
+- Per-site exclusion list, for sites whose images must stay native.
+- One click on the pinned toolbar icon opens the popup.
 
 Chrome only for now. Firefox uses slightly different rule syntax, patches welcome.
 
@@ -68,8 +73,9 @@ server downloads image.jpg once, encodes AVIF, caches it
 extension swaps the image into the DOM as a data: URL
 ```
 
-A 14 MB photo comes home as 33 KB. Animated GIFs lose their animation and turn
-into a single still frame, which is either a bug or a feature depending on the GIF.
+A 14 MB photo comes home as 33 KB. Animated GIFs keep their animation: they
+ride out as animated WebP when the AVIF encoder refuses a sequence, which on
+a stock build it does. Your memes stay alive.
 
 ## Repository layout
 
@@ -77,17 +83,20 @@ into a single still frame, which is either a bug or a feature depending on the G
 extension/          Chrome MV3 extension (load unpacked, ES modules)
   manifest.json
   constants.js      shared constants: storage keys, messages, rule, limits
-  background.js     service worker: blocking rule, fetching, cache
+  background.js     service worker: blocking rule, fetching, caches
   stats.js          savings counters component (chrome.storage backed)
   content.js        DOM surgery: img, video poster, CSS backgrounds
-  options.html/js   settings page with the savings table
+  popup.html/js     toolbar popup: big ON/OFF, saved today
+  options.html/js   settings: server, exclusions, savings table, diagnostics
+  icons/            16/32/48/128 px, generated from icon.svg
   config.local.js.example
-                    optional local override of the server address (gitignored)
+                    optional plain-text server address override (gitignored)
 server/             Node + sharp, wired in index.js
   constants.js      env config in one place
-  cache.js          LRU cache component
+  cache.js          L1 LRU cache component (RAM)
+  diskcache.js      L2 cache component (disk, survives restarts)
   stats.js          savings counters component (/data/stats.json)
-  index.js          proxy: fetch, AVIF, /stats endpoint
+  index.js          proxy: fetch, AVIF (still + animated), /stats endpoint
   Dockerfile
   docker-compose.yml
   .env.example
@@ -142,20 +151,28 @@ Server, all optional, see `server/.env.example`:
 | `THRESHOLD_KB` | `30` | smaller images are redirected, not compressed |
 | `MAX_DIM` | `1280` | max width/height in px |
 | `QUALITY` | `40` | AVIF quality, lower is smaller and more abstract art |
+| `CACHE_TTL_MIN` | `30` | compressed images live this long in all caches |
+| `CACHE_MAX_MB` | `150` | L1 cache in RAM |
+| `DISK_CACHE_MB` | `500` | L2 cache on disk, survives restarts |
+| `ANIMATED` | `true` | keep GIF/webp animation in AVIF output |
+| `ANIM_MAX_FRAMES` | `120` | cap on frames per animation |
 | `MAX_DOWNLOAD_MB` | `15` | reject originals bigger than this |
 | `MAX_FETCH_MS` | `12000` | origin fetch timeout |
-| `CACHE_MAX_MB` | `150` | in-memory LRU cache |
 
 Extension, in the options page:
 
 - server address, stored in `chrome.storage.local`;
+- excluded sites, one domain per line, their images stay native;
 - nothing else, it is deliberately dumb.
 
 Optional `config.local.js` next to `background.js`:
 
 ```js
-self.OLCAVIF_LOCAL = { serverUrl: 'http://your-server:8807' };
+// serverUrl = http://your-server:8807
 ```
+
+It is plain text, fetched once as text and stored. No dynamic import tricks,
+service workers do not like them.
 
 ## Stats
 
@@ -191,8 +208,9 @@ with an image-processing ruleset at the same server, or just enjoy the savings
 on your laptop.
 
 **A site breaks, images vanish.**
-Toggle the extension OFF and open an issue with the site name. Some origins
-check Referer or cookies, those images fail and leave a placeholder pixel.
+Toggle the extension OFF and open an issue with the site name. Since v1.0.3 a
+failed compression falls back to the original loaded from the browser, so
+vanished images should be rare; if a page still breaks, the log wants to know.
 
 **Is this legal?**
 It is your traffic and your server. Compress what you fetch, be nice to origins.
@@ -217,12 +235,18 @@ MIT, see [LICENSE](LICENSE).
 
 - Блокирует исходящие запросы картинок до того, как они съедят трафик.
 - Загружает каждую картинку через ваш собственный сервер, который конвертирует
-  её в AVIF (максимум 1280px, качество 40 по умолчанию).
+  её в AVIF (максимум 1280px, качество 40 по умолчанию). Анимированные GIF
+  остаются анимированными: сервер переключается на анимированный WebP, если
+  AVIF-энкодер отказывается от последовательности.
 - Вставляет сжатую картинку обратно в страницу как data URL.
 - Картинки меньше 30 КБ пропускает: сервер отвечает редиректом на оригинал.
+- Если сервер не смог скачать картинку (приватная, протухшая ссылка),
+  расширение грузит оригинал само, и страница не ломается.
 - Считает сэкономленные байты прямо в расширении: сегодня, 7 дней, 30 дней,
   всё время.
-- Один клик по закреплённой иконке переключает ON и OFF, бейдж показывает состояние.
+- Попап на иконке: большая кнопка ON/OFF и экономия за сегодня.
+- Список исключений по доменам: их картинки грузятся нативно.
+- Клик по закреплённой иконке открывает попап.
 
 Пока только Chrome. У Firefox чуть другой синтаксис правил, welcomes patches.
 
@@ -244,8 +268,9 @@ service worker спрашивает ваш сервер: /img?u=<оригина�
 расширение вставляет картинку в DOM как data: URL
 ```
 
-Фото на 14 МБ возвращается домой весом 33 КБ. Анимированные GIF теряют анимацию
-и становятся одним кадром: это баг или фича, зависит от конкретного GIF.
+Фото на 14 МБ возвращается домой весом 33 КБ. Анимированные GIF сохраняют
+анимацию: если AVIF-энкодер отказывается от последовательности, кадры уезжают
+анимированным WebP. Ваши мемы остаются живыми.
 
 ## Структура репозитория
 
@@ -259,17 +284,20 @@ service worker спрашивает ваш сервер: /img?u=<оригина�
 extension/          расширение Chrome MV3 (load unpacked, ES-модули)
   manifest.json
   constants.js      общие константы: ключи хранилища, сообщения, правило, лимиты
-  background.js     service worker: блокирующее правило, загрузка, кеш
+  background.js     service worker: блокирующее правило, загрузка, кеши
   stats.js          компонент счётчиков экономии (chrome.storage)
   content.js        DOM-хирургия: img, video poster, CSS-фоны
-  options.html/js   страница настроек с таблицей экономии
+  popup.html/js     попап на иконке: большой ON/OFF, экономия за сегодня
+  options.html/js   настройки: сервер, исключения, таблица экономии, диагностика
+  icons/            16/32/48/128 px, генерируются из icon.svg
   config.local.js.example
-                    опциональный локальный адрес сервера (в gitignore)
+                    опциональный текстовый адрес сервера (в gitignore)
 server/             Node + sharp, сборка в index.js
   constants.js      конфиг из env в одном месте
-  cache.js          компонент LRU-кеша
+  cache.js          компонент L1-кеша (RAM)
+  diskcache.js      компонент L2-кеша (диск, переживает рестарты)
   stats.js          компонент счётчиков экономии (/data/stats.json)
-  index.js          прокси: fetch, AVIF, эндпоинт /stats
+  index.js          прокси: fetch, AVIF (статика и анимация), /stats
   Dockerfile
   docker-compose.yml
   .env.example
@@ -319,20 +347,28 @@ ls -l out.avif    # почувствуйте разницу, оригинал в
 | `THRESHOLD_KB` | `30` | картинки меньше редиректятся, не сжимаются |
 | `MAX_DIM` | `1280` | максимум ширины и высоты в px |
 | `QUALITY` | `40` | качество AVIF, ниже значит меньше и более абстрактное искусство |
+| `CACHE_TTL_MIN` | `30` | сколько живёт сжатая картинка во всех кешах |
+| `CACHE_MAX_MB` | `150` | L1-кеш в памяти |
+| `DISK_CACHE_MB` | `500` | L2-кеш на диске, переживает рестарты |
+| `ANIMATED` | `true` | сохранять анимацию GIF/webp в AVIF |
+| `ANIM_MAX_FRAMES` | `120` | лимит кадров на анимацию |
 | `MAX_DOWNLOAD_MB` | `15` | отклонять оригиналы больше этого |
 | `MAX_FETCH_MS` | `12000` | таймаут запроса к источнику |
-| `CACHE_MAX_MB` | `150` | LRU-кеш в памяти |
 
 Расширение, в странице настроек:
 
 - адрес сервера, хранится в `chrome.storage.local`;
+- исключённые сайты: по домену в строке, их картинки грузятся как есть;
 - больше ничего, оно нарочно тупое.
 
 Опциональный `config.local.js` рядом с `background.js`:
 
 ```js
-self.OLCAVIF_LOCAL = { serverUrl: 'http://your-server:8807' };
+// serverUrl = http://your-server:8807
 ```
+
+Это простой текст: воркер один раз забирает его как текст и сохраняет адрес.
+Никаких динамических import, service worker их не любит.
 
 ## Статистика
 
@@ -368,8 +404,9 @@ compose). Статистика не лог: она живёт в `/data` и ко
 на ноутбуке.
 
 **Сайт сломался, картинки исчезли.**
-Выключите расширение и откройте issue с именем сайта. Некоторые источники
-проверяют Referer или куки, такие картинки не проходят и оставляют плейсхолдер.
+Выключите расширение и откройте issue с именем сайта. Начиная с v1.0.3 неудачное
+сжатие падает в фолбэк: оригинал грузится из браузера, так что пропавшие
+картинки должны быть редкостью; если страница всё же ломается, лог хочет знать.
 
 **Это законно?**
 Трафик ваш, сервер ваш. Сжимайте то, что качаете, будьте нежны с источниками.

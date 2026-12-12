@@ -49,7 +49,17 @@ curl http://localhost:8807/health
 ```
 
 Load the extension: `chrome://extensions`, Developer mode, Load unpacked,
-pick `extension/`. Syntax check any file with `bun build file.js --outdir /tmp`.
+pick `extension/`. Syntax check any file with `node --check file.js`.
+
+## Extensions-platform landmines (all of these bit us once)
+
+- No top-level await in the service worker: registration fails with status 3.
+  Initialization lives in an async IIFE; message handlers `await ready` before
+  answering.
+- Dynamic `import()` does not work in service workers either. The optional
+  `config.local.js` is fetched as plain text and regex-parsed instead.
+- Clicking the toolbar icon opens the popup; the popup owns the toggle.
+  Never bring back an onClick toggle, people turn it off by accident.
 
 ## Version bump checklist
 

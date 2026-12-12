@@ -6,14 +6,25 @@
 //   GET /health -> ok
 // Logs go to stdout; Docker caps them. Stats live in /data and survive rotation.
 const http = require('http');
+const path = require('path');
 const sharp = require('sharp');
 
 const CONFIG = require('./constants');
 const LruCache = require('./cache');
 const createStats = require('./stats');
+const createDiskCache = require('./diskcache');
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
-const cache = new LruCache({ maxEntries: CONFIG.CACHE_MAX_ENTRIES, maxBytes: CONFIG.CACHE_MAX_BYTES });
+const cache = new LruCache({
+  maxEntries: CONFIG.CACHE_MAX_ENTRIES,
+  maxBytes: CONFIG.CACHE_MAX_BYTES,
+  ttlMs: CONFIG.CACHE_TTL_MIN * 60000,
+});
+const disk = createDiskCache({
+  dir: path.join(CONFIG.DATA_DIR, 'diskcache'),
+  ttlMs: CONFIG.CACHE_TTL_MIN * 60000,
+  maxBytes: CONFIG.DISK_CACHE_MB * 1024 * 1024,
+});
 const stats = createStats({ dataDir: CONFIG.DATA_DIR, flushMs: CONFIG.STATS_FLUSH_MS, keepDays: CONFIG.STATS_KEEP_DAYS });
 
 // ---- SSRF guard ----
@@ -47,7 +58,7 @@ function sendImage(res, { bytes, type, origBytes, fromCache }) {
   res.writeHead(200, {
     'content-type': type,
     'content-length': bytes.length,
-    'cache-control': 'public, max-age=86400, immutable',
+    'cache-control': `public, max-age=${CONFIG.CACHE_TTL_MIN * 60}, immutable`,
     'x-olc-cache': fromCache ? 'hit' : 'miss',
     'x-olc-orig-bytes': origBytes,
   });
@@ -61,21 +72,51 @@ function redirect(res, url) {
 }
 
 async function compress(buf) {
-  let out, outType = 'image/avif';
+  // animated inputs (gif/webp sequences) stay animated when ANIMATED is on.
+  // animated AVIF first; if the bundled libheif refuses, animated WebP;
+  // if even that fails, passthrough of the original bytes.
+  let meta = null;
+  try { meta = await sharp(buf).metadata(); } catch {}
+  const animated = CONFIG.ANIMATED && meta && meta.pages > 1;
+  const pages = animated ? Math.min(meta.pages, CONFIG.ANIM_MAX_FRAMES) : undefined;
+
+  if (animated) {
+    const input = { failOn: 'none', animated: true, pages };
+    try {
+      log('animated', pages, 'frames -> avif');
+      const out = await sharp(buf, input)
+        .avif({ quality: Math.min(100, CONFIG.QUALITY + 10), effort: 3 })
+        .toBuffer({ resolveWithObject: true })
+        .then(r => r.data);
+      return { bytes: out, type: 'image/avif' };
+    } catch (e) {
+      log('animated avif failed ->', e.message);
+    }
+    try {
+      log('animated -> webp');
+      const out = await sharp(buf, input)
+        .webp({ quality: Math.min(100, CONFIG.QUALITY + 20), effort: 4, animation: true })
+        .toBuffer({ resolveWithObject: true })
+        .then(r => r.data);
+      return { bytes: out, type: 'image/webp' };
+    } catch (e) {
+      log('animated webp failed ->', e.message);
+    }
+    return null; // passthrough
+  }
+
   try {
-    out = await sharp(buf, { failOn: 'none', animated: false })
+    const out = await sharp(buf, { failOn: 'none', animated: false })
       .rotate()
       .resize({ width: CONFIG.MAX_DIM, height: CONFIG.MAX_DIM, fit: 'inside', withoutEnlargement: true })
       .avif({ quality: CONFIG.QUALITY, effort: 4 })
       .toBuffer({ resolveWithObject: true })
       .then(r => r.data);
+    return { bytes: out, type: 'image/avif' };
   } catch (e) {
     log('avif fail -> passthrough', e.message);
-    out = null;
+    return null;
   }
-  // no win means passthrough of the original bytes
-  if (!out || out.length >= buf.length) { out = buf; outType = null; }
-  return out;
 }
 
 // ---- handlers ----
@@ -87,7 +128,16 @@ async function handleImg(req, res, q) {
   const hit = cache.get(url.href);
   if (hit) {
     stats.bump(hit.meta.origBytes, hit.bytes.length);
-    sendImage(res, { ...hit, fromCache: true });
+    sendImage(res, { bytes: hit.value, type: hit.meta.type, origBytes: hit.meta.origBytes, fromCache: true });
+    return;
+  }
+
+  const fromDisk = disk.get(url.href);
+  if (fromDisk) {
+    // warm the RAM layer, disk reads are slower
+    cache.put(url.href, fromDisk.buf, fromDisk.buf.length, { type: fromDisk.meta.type, origBytes: fromDisk.meta.origBytes });
+    stats.bump(fromDisk.meta.origBytes, fromDisk.buf.length);
+    sendImage(res, { bytes: fromDisk.buf, type: fromDisk.meta.type, origBytes: fromDisk.meta.origBytes, fromCache: true });
     return;
   }
 
@@ -106,12 +156,19 @@ async function handleImg(req, res, q) {
     if (buf.length > CONFIG.MAX_DOWNLOAD) { res.writeHead(413); res.end('too big'); return; }
     if (buf.length <= CONFIG.THRESHOLD) return redirect(res, url.href);
 
-    const out = await compress(buf);
-    const outType = out === buf ? ct : 'image/avif';
-    cache.put(url.href, out, out.length, { origBytes: buf.length });
-    stats.bump(buf.length, out.length);
-    log('ok', buf.length, '->', out.length, Math.round(100 - out.length / buf.length * 100) + '%', url.href.slice(0, 90));
-    sendImage(res, { bytes: out, type: outType, origBytes: buf.length, fromCache: false });
+    const result = await compress(buf);
+    if (!result || result.bytes.length >= buf.length) {
+      // no win: serve the original bytes as they are
+      cache.put(url.href, buf, buf.length, { type: ct, origBytes: buf.length });
+      stats.bump(buf.length, buf.length);
+      log('ok passthrough', buf.length, url.href.slice(0, 90));
+      return sendImage(res, { bytes: buf, type: ct, origBytes: buf.length, fromCache: false });
+    }
+    cache.put(url.href, result.bytes, result.bytes.length, { type: result.type, origBytes: buf.length });
+    disk.put(url.href, result.bytes, result.type, buf.length);
+    stats.bump(buf.length, result.bytes.length);
+    log('ok', buf.length, '->', result.bytes.length, Math.round(100 - result.bytes.length / buf.length * 100) + '%', url.href.slice(0, 90));
+    sendImage(res, { bytes: result.bytes, type: result.type, origBytes: buf.length, fromCache: false });
   } catch (e) {
     log('err', e.name, e.message, url.href.slice(0, 90));
     if (!res.headersSent) { res.writeHead(502); res.end(); }

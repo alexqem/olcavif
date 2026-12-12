@@ -22,6 +22,17 @@ async function loadStats() {
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
+  document.getElementById('ver').textContent = 'v' + chrome.runtime.getManifest().version;
+  const check = await chrome.runtime.sendMessage({ type: MSG.CHECK });
+  const st = document.getElementById('state');
+  st.textContent = check.enabled ? 'ON' : 'OFF';
+  st.style.color = check.enabled ? '#2e7d32' : '#c62828';
+  document.getElementById('srv').textContent = check.proxyHost;
+  const ping = await chrome.runtime.sendMessage({ type: MSG.PING });
+  const p = document.getElementById('ping');
+  p.textContent = ping.ok ? 'ok ✓' : 'FAIL';
+  p.style.color = ping.ok ? '#2e7d32' : '#c62828';
+
   const v = await chrome.storage.local.get({
     [STORAGE_KEYS.SERVER_URL]: '',
     [STORAGE_KEYS.EXCLUDE]: [],
