@@ -22,8 +22,14 @@ async function loadStats() {
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
-  const v = await chrome.storage.local.get({ [STORAGE_KEYS.SERVER_URL]: '' });
+  const v = await chrome.storage.local.get({
+    [STORAGE_KEYS.SERVER_URL]: '',
+    [STORAGE_KEYS.EXCLUDE]: [],
+  });
   if (v[STORAGE_KEYS.SERVER_URL]) document.getElementById('url').value = v[STORAGE_KEYS.SERVER_URL];
+  if (v[STORAGE_KEYS.EXCLUDE].length) {
+    document.getElementById('excl').value = v[STORAGE_KEYS.EXCLUDE].join('\n');
+  }
   loadStats();
 });
 
@@ -32,6 +38,17 @@ document.getElementById('save').addEventListener('click', async () => {
   if (u && !/^https?:\/\//.test(u)) u = 'http://' + u;
   await chrome.storage.local.set({ [STORAGE_KEYS.SERVER_URL]: u.replace(/\/+$/, '') });
   const el = document.getElementById('saved');
+  el.textContent = 'saved ✓';
+  setTimeout(() => { el.textContent = ''; }, 2000);
+});
+
+document.getElementById('saveExcl').addEventListener('click', async () => {
+  const list = document.getElementById('excl').value
+    .split(/\n|,/)
+    .map(s => s.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, ''))
+    .filter(Boolean);
+  await chrome.storage.local.set({ [STORAGE_KEYS.EXCLUDE]: [...new Set(list)] });
+  const el = document.getElementById('savedExcl');
   el.textContent = 'saved ✓';
   setTimeout(() => { el.textContent = ''; }, 2000);
 });

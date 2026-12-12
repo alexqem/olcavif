@@ -11,6 +11,7 @@ import { createStats } from './stats.js';
 let LOCAL = {};
 let enabled = true;
 let serverUrl = DEFAULT_SERVER;
+let userExclude = []; // domains the user never wants touched
 const stats = createStats();
 
 // init runs in an IIFE: top-level await is not allowed in service workers.
@@ -24,16 +25,23 @@ const ready = (async () => {
   const v = await chrome.storage.local.get({
     [STORAGE_KEYS.ENABLED]: true,
     [STORAGE_KEYS.SERVER_URL]: '',
+    [STORAGE_KEYS.EXCLUDE]: [],
   });
   enabled = v[STORAGE_KEYS.ENABLED];
   if (v[STORAGE_KEYS.SERVER_URL]) serverUrl = v[STORAGE_KEYS.SERVER_URL];
+  userExclude = v[STORAGE_KEYS.EXCLUDE] || [];
   await stats.load();
   updateBadge();
+  await applyRules(enabled);
 })();
 
 chrome.storage.onChanged.addListener(chg => {
   if (chg[STORAGE_KEYS.SERVER_URL]) {
     serverUrl = chg[STORAGE_KEYS.SERVER_URL].newValue || DEFAULT_SERVER;
+  }
+  if (chg[STORAGE_KEYS.EXCLUDE]) {
+    userExclude = chg[STORAGE_KEYS.EXCLUDE].newValue || [];
+    applyRules(enabled);
   }
 });
 
@@ -52,9 +60,20 @@ function updateBadge() {
 }
 
 async function applyRules(on) {
+  // excluded initiator domains: sites whose images must never be touched
+  const rule = {
+    ...BLOCK_RULE,
+    condition: {
+      ...BLOCK_RULE.condition,
+      excludedInitiatorDomains: [
+        ...BLOCK_RULE.condition.excludedInitiatorDomains,
+        ...userExclude,
+      ],
+    },
+  };
   await chrome.declarativeNetRequest.updateDynamicRules({
     removeRuleIds: [BLOCK_RULE.id],
-    addRules: on ? [BLOCK_RULE] : [],
+    addRules: on ? [rule] : [],
   });
 }
 
@@ -62,9 +81,11 @@ chrome.runtime.onInstalled.addListener(async () => {
   const v = await chrome.storage.local.get({
     [STORAGE_KEYS.ENABLED]: true,
     [STORAGE_KEYS.SERVER_URL]: '',
+    [STORAGE_KEYS.EXCLUDE]: [],
   });
   enabled = v[STORAGE_KEYS.ENABLED];
   if (v[STORAGE_KEYS.SERVER_URL]) serverUrl = v[STORAGE_KEYS.SERVER_URL];
+  userExclude = v[STORAGE_KEYS.EXCLUDE] || [];
   await stats.load();
   updateBadge();
   await applyRules(enabled);
@@ -156,7 +177,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === MSG.CHECK) {
       let host = DEFAULT_SERVER;
       try { host = new URL(serverUrl).host; } catch {}
-      sendResponse({ enabled, proxyHost: host });
+      sendResponse({ enabled, proxyHost: host, excluded: userExclude });
     } else if (msg.type === MSG.NEED) {
       sendResponse(await processJobs(msg.jobs));
     } else if (msg.type === MSG.STATS) {

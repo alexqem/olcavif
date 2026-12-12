@@ -5,6 +5,7 @@ export const STORAGE_KEYS = {
   ENABLED: 'enabled',
   SERVER_URL: 'serverUrl',
   STATS: 'olcstats',
+  EXCLUDE: 'excludeDomains',
 };
 
 export const MSG = {

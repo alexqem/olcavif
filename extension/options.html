@@ -26,6 +26,11 @@
   <p class="muted">Click on the toolbar icon toggles ON/OFF. ON means image requests are
   blocked, fetched through the server, compressed to AVIF and put back as data URLs.</p>
 
+  <h2>Excluded sites</h2>
+  <label for="excl">One domain per line, images there load natively</label>
+  <textarea id="excl" rows="5" placeholder="vk.com&#10;mybank.ru"></textarea>
+  <button id="saveExcl">Save</button> <span id="savedExcl"></span>
+
   <h2>Saved traffic (counted by this extension)</h2>
   <table id="tbl">
     <tr><th>Period</th><th class="num">Images</th><th class="num">Original</th><th class="num">Loaded</th><th class="num">Saved</th></tr>

@@ -17,6 +17,11 @@
   chrome.runtime.sendMessage({ type: MSG_CHECK }).then(r => {
     enabled = !!(r && r.enabled);
     proxyHost = r && r.proxyHost;
+    const excluded = (r && r.excluded) || [];
+    const host = location.hostname.replace(/^www\./, '');
+    if (excluded.some(d => host === d || host.endsWith('.' + d))) {
+      enabled = false; // user asked to leave this site alone
+    }
     if (enabled) scan();
   }).catch(() => {});
 
