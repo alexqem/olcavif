@@ -22,6 +22,8 @@ jobs:
           done
           exit $fails
       - name: server smoke test
+        env:
+          DATA_DIR: /tmp/olcavif-data
         run: |
           cd server
           npm install --omit=dev --no-audit --fund=false

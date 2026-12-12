@@ -5,7 +5,11 @@ const path = require('path');
 const crypto = require('crypto');
 
 module.exports = function createDiskCache({ dir, ttlMs, maxBytes }) {
-  fs.mkdirSync(dir, { recursive: true });
+  // a missing or unwritable directory must not kill the server:
+  // disk cache is optional, RAM cache and origin fetch still work
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {
+    console.error('disk cache dir unavailable:', e.message);
+  }
   const index = new Map(); // hash -> meta
   let totalBytes = 0;
 
@@ -59,6 +63,7 @@ module.exports = function createDiskCache({ dir, ttlMs, maxBytes }) {
     const h = hash(url);
     const meta = { type, origBytes, bytes: buf.length, t: Date.now() };
     try {
+      fs.mkdirSync(dir, { recursive: true }); // retry: the dir may have appeared
       const { bin, json } = paths(h);
       fs.writeFileSync(bin, buf);
       fs.writeFileSync(json, JSON.stringify(meta));
