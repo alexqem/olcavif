@@ -7,21 +7,25 @@ import {
 import { createStats } from './stats.js';
 
 // optional local override of the server address, gitignored file
+// top-level await is not allowed in service workers, so init runs in an IIFE
 let LOCAL = {};
-try { LOCAL = (await import('./config.local.js')).LOCAL || {}; } catch {}
-
 let enabled = true;
-let serverUrl = LOCAL.serverUrl || DEFAULT_SERVER;
+let serverUrl = DEFAULT_SERVER;
 const stats = createStats();
 
-chrome.storage.local.get({
-  [STORAGE_KEYS.ENABLED]: true,
-  [STORAGE_KEYS.SERVER_URL]: '',
-}).then(v => {
+(async () => {
+  try { LOCAL = (await import('./config.local.js')).LOCAL || {}; } catch {}
+  if (LOCAL.serverUrl) serverUrl = LOCAL.serverUrl;
+
+  const v = await chrome.storage.local.get({
+    [STORAGE_KEYS.ENABLED]: true,
+    [STORAGE_KEYS.SERVER_URL]: '',
+  });
   enabled = v[STORAGE_KEYS.ENABLED];
   if (v[STORAGE_KEYS.SERVER_URL]) serverUrl = v[STORAGE_KEYS.SERVER_URL];
+  await stats.load();
   updateBadge();
-});
+})();
 
 chrome.storage.onChanged.addListener(chg => {
   if (chg[STORAGE_KEYS.SERVER_URL]) {

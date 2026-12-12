@@ -65,6 +65,8 @@ pick `extension/`. Syntax check any file with `bun build file.js --outdir /tmp`.
   `git status` before committing for the rest.
 - Never add phone-home, analytics or external endpoints. The extension talks
   only to the configured server.
+- No top-level await in the service worker: Chrome forbids it, initialization
+  runs inside an async IIFE.
 - Keep both README languages in sync; the switcher at the top is sacred.
 - New knobs go to `constants.js` (extension) or `server/constants.js`, not to
   magic numbers scattered around.
