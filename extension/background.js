@@ -104,8 +104,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function fetchOne(url, referer) {
   const cached = await cacheGet(url);
   if (cached) {
-    // served from cache: no bytes moved now, but count it, the user browsed for free
+    // served from cache: no bytes moved now, but count it, the user browsed for free.
+    // legacy entries (pre v1.0.4) carry no sizes: count a request, zero saving.
     if (cached.o) stats.bump(cached.o, cached.s ?? cached.d.length);
+    else stats.bump(cached.d.length, cached.d.length);
     return { ok: true, dataUrl: cached.d };
   }
 
